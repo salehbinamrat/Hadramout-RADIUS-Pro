@@ -1,0 +1,53 @@
+name: ARM64 preflight
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reject-x86:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify syntax and argument handling
+        run: |
+          bash -n scripts/arm64-preflight.sh
+          bash scripts/arm64-preflight.sh --help
+          set +e
+          bash scripts/arm64-preflight.sh /nonexistent-preflight-path
+          status=$?
+          set -e
+          test "$status" -eq 2
+      - name: Reject x86 Debian
+        run: |
+          set +e
+          docker run --rm -v "$PWD:/src:ro" debian:13-slim bash /src/scripts/arm64-preflight.sh /
+          status=$?
+          set -e
+          test "$status" -eq 1
+  native-arm64:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check actual ARM64 Debian userspace
+        run: |
+          test "$(uname -m)" = aarch64
+          docker run --rm -v "$PWD:/src:ro" debian:13-slim bash -ec '
+            test "$(dpkg --print-architecture)" = arm64
+            free_kib=$(df -Pk / | awk "NR > 1 {v=\$4} END {print v}")
+            set +e
+            output=$(bash /src/scripts/arm64-preflight.sh / 2>&1)
+            status=$?
+            set -e
+            printf "%s\n" "$output"
+            if [ "$free_kib" -lt 20971520 ]; then
+              test "$status" -eq 1
+              printf "%s\n" "$output" | grep -F "FAIL: below the initial laboratory target of 20 GiB free storage"
+              ! printf "%s\n" "$output" | grep -E "FAIL: requires"
+            else
+              test "$status" -eq 0
+              printf "%s\n" "$output" | grep -F "PREFLIGHT PASSED"
+            fi
+          '
