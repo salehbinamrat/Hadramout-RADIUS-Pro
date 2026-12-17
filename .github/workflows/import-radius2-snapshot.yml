@@ -1,0 +1,40 @@
+name: Import immutable Radius2 source snapshot
+on:
+  push:
+    branches: [transfer/radius2-snapshot]
+permissions:
+  contents: write
+concurrency:
+  group: immutable-radius2-import
+  cancel-in-progress: false
+jobs:
+  import:
+    if: github.repository == 'salehbinamrat/Hadramout-RADIUS-Pro'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+      - name: Copy and verify immutable Git tree without executing source code
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_commit=c44dfbaa89ca699ea95e885cb1bfd6e204266e7f
+          source_tree=af6a4305731a7020de645fcbc43d2f6098e1e769
+          destination_parent=d64512f4269f91c2c7b971d6059ca8180783abcc
+          target_ref=refs/heads/import/radius2-source-baseline
+          test "$GITHUB_REPOSITORY" = "salehbinamrat/Hadramout-RADIUS-Pro"
+          test "$(git rev-parse origin/main)" = "$destination_parent"
+          existing="$(git ls-remote origin "$target_ref")"
+          test -z "$existing" || { echo "Import branch already exists; refusing to modify"; exit 1; }
+          git -c http.https://github.com/.extraheader= fetch --no-tags --depth=1 https://github.com/salehbinamrat/Hadramout-Radius2.git "$source_commit"
+          test "$(git rev-parse FETCH_HEAD)" = "$source_commit"
+          test "$(git rev-parse FETCH_HEAD^{tree})" = "$source_tree"
+          test "$(git ls-tree -r --name-only "$source_tree" | wc -l)" -eq 2099
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          imported="$(printf '%s\n' 'Import exact Radius2 main source snapshot' 'Source commit: c44dfbaa89ca699ea95e885cb1bfd6e204266e7f' | git commit-tree "$source_tree" -p "$destination_parent")"
+          test "$(git rev-parse "$imported^{tree}")" = "$source_tree"
+          git push origin "$imported:$target_ref"
+          test "$(git ls-remote origin "$target_ref" | cut -f1)" = "$imported"
+          printf 'Imported commit: %s\nVerified tree: %s\nTracked entries: 2099\n' "$imported" "$source_tree" | tee -a "$GITHUB_STEP_SUMMARY"
